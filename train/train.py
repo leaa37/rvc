@@ -1,6 +1,16 @@
 import os
+import sys
 import logging
 import warnings
+
+# Launched as "python train/train.py": make the project root importable and drop
+# this script's directory, where this very file would shadow the "train"
+# package. (The Windows embedded runtime already does this via its ._pth file.)
+_script_dir = os.path.dirname(os.path.abspath(__file__))
+_project_root = os.path.dirname(_script_dir)
+sys.path[:] = [_project_root] + [
+    p for p in sys.path if os.path.abspath(p or os.curdir) not in (_script_dir, _project_root)
+]
 
 warnings.filterwarnings(
     "ignore",

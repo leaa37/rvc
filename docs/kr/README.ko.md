@@ -169,7 +169,8 @@ logs/mute/*
 ### 모델 다운로드
 
 ```bash
-python -m pip install --upgrade huggingface_hub
+# transformers 4.49 refuses to import with huggingface_hub 1.0+, so stay below 1.0
+python -m pip install "huggingface_hub>=0.36,<1.0"
 
 # Required for inference and feature extraction
 hf download lj1995/VoiceConversionWebUI --revision main \
@@ -179,7 +180,9 @@ hf download lj1995/VoiceConversionWebUI rmvpe.pt --revision main \
 
 # Required for v1/v2 training
 hf download lj1995/VoiceConversionWebUI --revision main \
-  --include "pretrained/*" "pretrained_v2/*" --local-dir assets
+  --include "pretrained/*" --local-dir assets
+hf download lj1995/VoiceConversionWebUI --revision main \
+  --include "pretrained_v2/*" --local-dir assets
 hf download lj1995/VoiceConversionWebUI mute.zip --revision main \
   --local-dir .model-downloads
 python -m zipfile -e .model-downloads/mute.zip logs

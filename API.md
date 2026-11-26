@@ -93,7 +93,23 @@ Para multi-hablante, `"多说话人"` funciona en cualquier idioma.
 | `POST /run/<api_name>` | Ejecuta un endpoint (ver abajo). |
 | `WS /queue/join` | Protocolo de cola que usa la UI; el recomendado para [generadores](#generadores-cómo-llamarlos). |
 
-Al pie de la UI hay además un link a la documentación automática de Gradio (`show_api` está activo).
+Al pie de la UI está el link **"Use via API"** (`/?view=api`): la documentación automática de Gradio
+con los 19 endpoints que tienen `api_name`. Sus ejemplos son REST simple, que para los
+[generadores](#generadores-cómo-llamarlos) devuelve solo el primer paso.
+
+### Eventos sin `api_name` (por `fn_index`)
+
+Cualquier evento de la UI, tenga o no `api_name`, se puede ejecutar por `fn_index`:
+
+- por REST: `POST /run/predict` con `{"fn_index": N, "data": [...]}`
+- por [websocket](#b-websocket-queuejoin-lo-que-usa-la-ui), con ese mismo N
+
+Así se llega a dos cosas que no tienen `api_name`: [construir el índice](#por-etapas) y
+[cortar tareas](#cortar-una-tarea).
+
+Los `fn_index` de este documento salen del `/config` de esta versión del fork. **Si la UI cambia al
+actualizar el fork, los números cambian**: confirmalos en `GET /config` (es la posición dentro de
+`dependencies`).
 
 ---
 
@@ -378,8 +394,35 @@ Para todos:
 | `train_preprocess` | 12 | `[carpeta_dataset, experimento, sr, procesos_cpu, tipo_dataset]` |
 | `train_extract_f0_feature` | 16 | `[gpus_hubert, procesos_cpu, algoritmo_pitch ("pm"/"rmvpe"), usa_pitch (bool), experimento, version, gpus_rmvpe]` |
 | `train_start` | 21 | `[experimento, sr, usa_pitch, id_hablante, guardar_cada, epocas, batch, solo_ultimo, pretrained_G, pretrained_D, gpus, cache_vram, guardar_chico, version, tipo_dataset]` |
+| *(sin api_name)* índice | 23 | `[experimento, version, tipo_dataset]`, por [`fn_index`](#eventos-sin-api_name-por-fn_index) y websocket |
 
-Los valores y defaults son los mismos que en `train_start_all`.
+Los valores y defaults son los mismos que en `train_start_all`. **`train_start` no construye el
+índice**: hay que llamar al `fn_index` 23 después (`train_start_all` sí lo hace solo).
+
+Con "Guardar modelo chico en cada guardado" en `"Yes"`, además del modelo final quedan modelos
+intermedios `/app/assets/weights/<experimento>_e<época>_s<paso>.pth`, que también aparecen en la
+lista de voces.
+
+### Cortar una tarea
+
+Los botones "Stop" no tienen `api_name`. Se llaman por REST con `fn_index` y sin datos, mientras
+la tarea corre en otra conexión:
+
+```bash
+curl -s -X POST $RVC/run/predict -H 'Content-Type: application/json' -d '{"fn_index":26,"data":[]}'
+```
+
+| fn_index | Corta |
+|---|---|
+| 11 | separación pymss |
+| 13 | `train_preprocess` |
+| 17 | `train_extract_f0_feature` |
+| 22 | `train_start` |
+| 24 | construcción del índice |
+| 26 | `train_start_all` |
+
+El 26 está probado: cortó un entrenamiento de 500 épocas, respondió `Status：Stopped` y no dejó
+procesos colgados. Los demás siguen el mismo mecanismo, pero no los probé uno por uno.
 
 ### `multispeaker_manifest_submit`
 
@@ -422,19 +465,30 @@ inferencia.
 
 ## Qué está verificado
 
-Probado por HTTP contra la app corriendo en el contenedor:
+Todo lo siguiente se probó **por HTTP** contra la app corriendo en el contenedor, sin GPU. Se corrió
+la misma batería completa con las variantes `cu128` y `cpu` del Dockerfile (18/18 en ambas); con
+`cu118` se probó arranque e inferencia.
 
-- `GET /robots.txt`, `GET /config`, `GET /queue/status`, `GET /file=` (incluido el acceso a `.pth`
-  dentro de `/app` y el bloqueo fuera de `/app`)
-- `infer_refresh`, `infer_change_voice` (carga, autodetección del índice y descarga con `""`),
-  `infer_clean`
-- `infer_convert` con entrada WAV, con y sin índice, y la descarga del resultado
-- `infer_convert_batch` de las tres formas: REST simple (se congela), REST repetido con
-  `session_hash` y websocket `/queue/join`
-- `ckpt_show` y los errores de la tabla anterior
+- Rutas fijas: `/robots.txt`, `/config`, `/queue/status`, `/file=` (incluido el acceso a `.pth`
+  dentro de `/app` y el bloqueo fuera de `/app`) y la página "Use via API".
+- Inferencia:
+  - `infer_refresh`, `infer_clean`
+  - `infer_change_voice`: carga, autodetección del índice, y descarga con `""` (y su bug)
+  - `infer_convert` con entrada **WAV y MP3**, con y sin índice, y la descarga del resultado
+  - `infer_check_index`: ruta válida e inexistente
+  - `infer_change_speaker_index_slider`
+  - `infer_convert_batch` de las tres formas: REST simple (se congela), REST repetido con
+    `session_hash` y websocket
+- `pymss_separate` (`去伴奏`) por websocket: `<nombre>_vocals` en la carpeta principal y
+  `<nombre>_instrumental` en la residual.
+- Entrenamiento por websocket:
+  - por etapas: `train_preprocess` → `train_extract_f0_feature` → `train_start` → índice
+    (`fn_index` 23)
+  - `train_start_all` completo
+  - stop por `fn_index` 26
+- `"Yes"` aplicado y `"Sí"` (con el servidor en inglés) tomado en silencio como No, tanto en
+  entrenamiento como en `ckpt_merge`.
+- `ckpt_show`, `ckpt_extract`, `ckpt_merge`, `ckpt_modify`, y los errores de la tabla anterior.
+- Los dos ejemplos de Python de este documento, ejecutados tal cual.
 
-Probado ejecutando las mismas funciones de la app, pero **no por HTTP**: entrenamiento completo
-(`train1key` = `train_start_all`) y separación pymss.
-
-No probado: `pymss_separate` y los `train_*` por HTTP; `ckpt_extract`/`ckpt_merge`/`ckpt_modify`
-por HTTP; `multispeaker_manifest_submit`; entrada en formatos distintos de WAV (mp3, etc.); GPU.
+No probado: `multispeaker_manifest_submit`, los stops distintos del 26, y nada con GPU.
